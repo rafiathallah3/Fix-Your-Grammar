@@ -5,13 +5,13 @@
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc && npm run copy-assets",
-    "copy-assets": "if not exist dist\\renderer mkdir dist\\renderer && copy src\\renderer\\index.html dist\\renderer\\ && copy src\\renderer\\styles.css dist\\renderer\\ && copy src\\renderer\\settings.html dist\\renderer\\ && copy src\\renderer\\settings.css dist\\renderer\\ && copy src\\renderer\\icon.png dist\\renderer\\",
+    "copy-assets": "node scripts/copy-assets.js",
     "start": "npm run build && electron . --wm-window-animations-disabled",
     "dev": "tsc && npm run copy-assets && electron . --wm-window-animations-disabled",
     "watch": "tsc --watch",
-    "copy-html": "copy src\\renderer\\index.html dist\\renderer\\ && copy src\\renderer\\settings.html dist\\renderer\\",
-    "copy-css": "copy src\\renderer\\styles.css dist\\renderer\\ && copy src\\renderer\\settings.css dist\\renderer\\",
-    "copy-all": "npm run copy-html && npm run copy-css",
+    "copy-html": "node scripts/copy-assets.js",
+    "copy-css": "node scripts/copy-assets.js",
+    "copy-all": "node scripts/copy-assets.js",
     "dist": "electron-builder",
     "test": "jest"
   },

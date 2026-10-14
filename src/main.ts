@@ -6,6 +6,14 @@ import dotenv from 'dotenv';
 import * as fs from 'fs';
 
 dotenv.config();
+
+if (process.platform === 'linux') {
+	const localBin = path.join(process.env.HOME || '', '.local', 'bin');
+	if (!process.env.PATH?.includes(localBin)) {
+		process.env.PATH = `${localBin}:/usr/local/bin:/usr/bin:/bin:${process.env.PATH || ''}`;
+	}
+}
+
 let ai = new GoogleGenAI({
 	apiKey: process.env.GOOGLE_API_KEY
 });
@@ -211,13 +219,49 @@ export class ElectronApp {
 
 	private applyAutoLaunch(): void {
 		const enabled = this.bacaAutoLaunch();
-		const appFolder = path.dirname(process.execPath);
-		const ourExeName = path.basename(process.execPath);
-		const stubLauncher = path.resolve(appFolder, '..', ourExeName);
-		app.setLoginItemSettings({
-			openAtLogin: enabled,
-			path: stubLauncher,
-		});
+		if (process.platform === 'linux') {
+			try {
+				const homeDir = app.getPath('home');
+				const autostartDir = path.join(homeDir, '.config', 'autostart');
+				const autostartFile = path.join(autostartDir, 'fix-your-grammar.desktop');
+				if (enabled) {
+					if (!fs.existsSync(autostartDir)) {
+						fs.mkdirSync(autostartDir, { recursive: true });
+					}
+					const execPath = process.env.APPIMAGE || path.join(homeDir, '.local', 'bin', 'fix-your-grammar');
+					const content = `[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Fix Your Grammar
+GenericName=Grammar Tool
+Comment=AI-powered grammar correction tool
+Icon=fix-your-grammar
+Exec=${execPath} --wm-window-animations-disabled
+Terminal=false
+Categories=Utility;TextTools;
+StartupNotify=false
+StartupWMClass=Fix Your Grammar
+X-KDE-autostart-after=panel
+X-GNOME-Autostart-enabled=true
+`;
+					fs.writeFileSync(autostartFile, content, 'utf-8');
+				} else {
+					if (fs.existsSync(autostartFile)) {
+						fs.unlinkSync(autostartFile);
+					}
+				}
+			} catch (e) {
+				console.error('Failed to configure Linux autostart:', e);
+			}
+		} else {
+			const appFolder = path.dirname(process.execPath);
+			const ourExeName = path.basename(process.execPath);
+			const stubLauncher = path.resolve(appFolder, '..', ourExeName);
+			app.setLoginItemSettings({
+				openAtLogin: enabled,
+				path: stubLauncher,
+			});
+		}
 	}
 
 	private updateKeybind(newKeybind: string): void {
@@ -349,12 +393,88 @@ export class ElectronApp {
 		}
 	}
 
-	private ambilTextDiPilihDanTunjuin(): void {
-		// Save old clipboard and clear it so we can detect fresh copy
-		const oldClipboard = clipboard.readText();
-		clipboard.writeText('');
+	private ambilSelectedTextLinux(): Promise<string> {
+		return new Promise((resolve) => {
+			const env = {
+				...process.env,
+				PATH: `${path.join(process.env.HOME || '', '.local', 'bin')}:/usr/local/bin:/usr/bin:/bin:${process.env.PATH || ''}`
+			};
 
+			// 1. Try reading Wayland primary selection directly (wl-paste --primary)
+			exec('wl-paste --primary --no-newline', { env, timeout: 500 }, (err1, stdout1) => {
+				if (!err1 && stdout1 && stdout1.trim()) {
+					return resolve(stdout1.trim());
+				}
+
+				// 2. Try Electron clipboard primary selection
+				try {
+					const elSelection = clipboard.readText('selection');
+					if (elSelection && elSelection.trim()) {
+						return resolve(elSelection.trim());
+					}
+				} catch {}
+
+				// 3. Try xclip primary selection
+				exec('xclip -o -selection primary', { env, timeout: 500 }, (err2, stdout2) => {
+					if (!err2 && stdout2 && stdout2.trim()) {
+						return resolve(stdout2.trim());
+					}
+
+					// 4. Try reading Wayland standard clipboard (wl-paste)
+					exec('wl-paste --no-newline', { env, timeout: 500 }, (err3, stdout3) => {
+						if (!err3 && stdout3 && stdout3.trim()) {
+							return resolve(stdout3.trim());
+						}
+
+						// 5. Try Electron regular clipboard
+						try {
+							const elClip = clipboard.readText('clipboard');
+							if (elClip && elClip.trim()) {
+								return resolve(elClip.trim());
+							}
+						} catch {}
+
+						// 6. Try xclip clipboard
+						exec('xclip -o -selection clipboard', { env, timeout: 500 }, (err4, stdout4) => {
+							if (!err4 && stdout4 && stdout4.trim()) {
+								return resolve(stdout4.trim());
+							}
+
+							// 7. If all clipboard/selection sources were empty, attempt Ctrl+C
+							// Try ydotool on Wayland
+							exec('ydotool key 29:1 46:1 46:0 29:0', { env, timeout: 500 }, (yErr) => {
+								if (!yErr) {
+									setTimeout(() => {
+										exec('wl-paste --no-newline', { env, timeout: 500 }, (yPasteErr, yOut) => {
+											if (!yPasteErr && yOut && yOut.trim()) {
+												return resolve(yOut.trim());
+											}
+											const finalCheck = clipboard.readText();
+											return resolve(finalCheck ? finalCheck.trim() : '');
+										});
+									}, 100);
+									return;
+								}
+
+								// Fallback to xdotool on X11
+								exec('xdotool key ctrl+c', { env, timeout: 500 }, () => {
+									setTimeout(() => {
+										const finalCheck = clipboard.readText() || clipboard.readText('selection');
+										return resolve(finalCheck ? finalCheck.trim() : '');
+									}, 100);
+								});
+							});
+						});
+					});
+				});
+			});
+		});
+	}
+
+	private async ambilTextDiPilihDanTunjuin(): Promise<void> {
 		if (process.platform === 'win32') {
+			const oldClipboard = clipboard.readText();
+			clipboard.writeText('');
 			exec('powershell -command "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait(\'^c\')"', (error: any) => {
 				if (error) {
 					console.log('Error capturing text:', error);
@@ -369,6 +489,8 @@ export class ElectronApp {
 				}, 100);
 			});
 		} else if (process.platform === 'darwin') {
+			const oldClipboard = clipboard.readText();
+			clipboard.writeText('');
 			exec('osascript -e \'tell application "System Events" to keystroke "c" using command down\'', (error: any) => {
 				if (error) {
 					console.log('Error capturing text:', error);
@@ -382,23 +504,15 @@ export class ElectronApp {
 				}, 100);
 			});
 		} else {
-			exec('xdotool key ctrl+c', (error: any) => {
-				if (error) {
-					console.log('Error capturing text:', error);
-				}
-				setTimeout(() => {
-					const newText = clipboard.readText();
-					if (!newText || !newText.trim()) {
-						clipboard.writeText(oldClipboard);
-					}
-					this.tunjuinWindowDenganTextDipilih();
-				}, 100);
-			});
+			const captured = await this.ambilSelectedTextLinux();
+			this.tunjuinWindowDenganTextDipilih(captured);
 		}
 	}
 
-	private tunjuinWindowDenganTextDipilih(): void {
-		const textDiPilih = clipboard.readText();
+	private tunjuinWindowDenganTextDipilih(capturedText?: string): void {
+		const textDiPilih = (capturedText !== undefined && capturedText !== null)
+			? capturedText
+			: (clipboard.readText('selection') || clipboard.readText('clipboard') || clipboard.readText());
 
 		this.tunjuinWindow();
 
@@ -416,6 +530,10 @@ export class ElectronApp {
 				this.kirimTextKeRenderer(this.textSebelumnyaPerbaikan, "textPerbaikan");
 				this.kirimTextKeRenderer(this.textSebelumnyaImprove, "textImprove");
 			}
+		} else {
+			this.kirimTextKeRenderer("No text selected. Highlight text and press keybind.", "textDiPilih");
+			this.kirimTextKeRenderer("", "textPerbaikan");
+			this.kirimTextKeRenderer("", "textImprove");
 		}
 	}
 
@@ -661,6 +779,37 @@ export class ElectronApp {
 
 		ipcMain.handle("pilih-text", (event, text: string) => {
 			clipboard.writeText(text);
+			try {
+				clipboard.writeText(text, 'selection');
+			} catch {}
+
+			const env = {
+				...process.env,
+				PATH: `${path.join(process.env.HOME || '', '.local', 'bin')}:/usr/local/bin:/usr/bin:/bin:${process.env.PATH || ''}`
+			};
+
+			if (process.platform === 'linux') {
+				try {
+					const p1 = exec('wl-copy', { env });
+					p1.stdin?.write(text);
+					p1.stdin?.end();
+				} catch {}
+				try {
+					const p2 = exec('wl-copy --primary', { env });
+					p2.stdin?.write(text);
+					p2.stdin?.end();
+				} catch {}
+				try {
+					const p3 = exec('xclip -selection clipboard', { env });
+					p3.stdin?.write(text);
+					p3.stdin?.end();
+				} catch {}
+				try {
+					const p4 = exec('xclip -selection primary', { env });
+					p4.stdin?.write(text);
+					p4.stdin?.end();
+				} catch {}
+			}
 
 			this.tapoinWindow();
 
@@ -680,13 +829,17 @@ export class ElectronApp {
 						}
 					});
 				} else {
-					exec('xdotool key alt+Tab; sleep 0.1; xdotool key ctrl+v', (error: any) => {
-						if (error) {
-							console.log('Error switching focus and pasting text:', error);
+					exec('ydotool key 29:1 47:1 47:0 29:0', { env }, (yErr: any) => {
+						if (yErr) {
+							exec('xdotool key ctrl+v', { env }, (xErr: any) => {
+								if (xErr) {
+									console.log('Error switching focus and pasting text:', xErr);
+								}
+							});
 						}
 					});
 				}
-			}, 50);
+			}, 100);
 		});
 	}
 }

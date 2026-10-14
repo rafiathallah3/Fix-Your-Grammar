@@ -37,6 +37,10 @@ async function initializeApp(): Promise<void> {
             }
 
             textDiPilihElement.textContent = text;
+            if (text.includes("No text selected")) {
+                if (tombolPerbaikan) tombolPerbaikan.textContent = "—";
+                if (tombolImprove) tombolImprove.textContent = "—";
+            }
 
             return;
         }
@@ -48,6 +52,8 @@ async function initializeApp(): Promise<void> {
 
             if(text !== "") {
                 tombolPerbaikan.textContent = truncateText(text);
+            } else if (textDiPilihElement?.textContent?.includes("No text selected")) {
+                tombolPerbaikan.textContent = "—";
             } else {
                 tombolPerbaikan.innerHTML = `
                 <div class="loading-dots">
@@ -67,6 +73,8 @@ async function initializeApp(): Promise<void> {
 
             if(text !== "") {
                 tombolImprove.textContent = truncateText(text);
+            } else if (textDiPilihElement?.textContent?.includes("No text selected")) {
+                tombolImprove.textContent = "—";
             } else {
                 tombolImprove.innerHTML = `
                 <div class="loading-dots">
