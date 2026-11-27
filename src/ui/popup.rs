@@ -1,7 +1,7 @@
 use crate::ui::theme::{AppPalette, FONT_MONO, FONT_UI, FONT_UI_BOLD, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD};
 use crate::ui::{GrammarApp, Message, SelectedCard};
 use iced::widget::{button, column, container, horizontal_space, row, scrollable, text, Space};
-use iced::{Alignment, Border, Color, Element, Length, Shadow, Vector};
+use iced::{Alignment, Border, Color, Element, Length};
 
 fn truncate_preview(input: &str, max_chars: usize) -> String {
     let mut chars = input.chars();
@@ -112,15 +112,15 @@ pub fn view(app: &GrammarApp) -> Element<'_, Message> {
         .align_y(Alignment::Center)
         .into()
     } else if app.selected_card != SelectedCard::None {
-        text("Click again to paste · Esc to close")
+        text("Click again to paste · Esc")
             .font(FONT_UI_SEMIBOLD)
-            .size(11.5)
+            .size(12)
             .color(p.accent_deep)
             .into()
     } else {
-        text("Click once to preview · twice to paste · Esc")
+        text("1× preview · 2× paste · Esc")
             .font(FONT_UI_MEDIUM)
-            .size(11.5)
+            .size(12)
             .color(p.muted)
             .into()
     };
@@ -163,7 +163,7 @@ pub fn view(app: &GrammarApp) -> Element<'_, Message> {
                     &app.display_text
                 })
                 .font(FONT_MONO)
-                .size(14)
+                .size(14.5)
                 .line_height(1.45)
                 .color(text_color),
             )
@@ -228,29 +228,14 @@ pub fn view(app: &GrammarApp) -> Element<'_, Message> {
     }
     content_col = content_col.push(selected_box).push(button_row);
 
-    let outer_card = container(content_col)
+    container(content_col)
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(16)
         .style(move |_theme| container::Style {
             background: Some(p.popup_bg.into()),
-            border: Border {
-                color: p.outer_border,
-                width: 1.5,
-                radius: 16.0.into(),
-            },
-            shadow: Shadow {
-                color: p.shadow,
-                offset: Vector::new(0.0, 6.0),
-                blur_radius: 18.0,
-            },
             ..Default::default()
-        });
-
-    container(outer_card)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(5)
+        })
         .into()
 }
 
@@ -327,8 +312,8 @@ fn suggestion_card<'a>(
             badge,
             text(truncate_preview(content, 140))
                 .font(FONT_UI)
-                .size(14)
-                .line_height(1.38)
+                .size(14.5)
+                .line_height(1.4)
                 .color(p.text),
         ]
         .spacing(8)

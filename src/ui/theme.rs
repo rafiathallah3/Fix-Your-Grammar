@@ -76,26 +76,26 @@ impl AppPalette {
         Self {
             name: "Rem Sky 2.0",
             is_light: true,
-            popup_bg: rgba(0xdd, 0xe9, 0xf8, 0.92),         // @base #dde9f8 @ 92%
-            card_bg: rgba(0xe6, 0xf0, 0xfb, 0.96),          // @mantle #e6f0fb @ 96%
-            card_hover_bg: rgba(0xcf, 0xe0, 0xf5, 0.98),    // @crust #cfe0f5
-            card_pressed_bg: rgba(0xc2, 0xd7, 0xf0, 1.0),   // @surface0 #c2d7f0
+            popup_bg: rgb(0xdd, 0xe9, 0xf8),                // @base #dde9f8 (100% opaque — zero softbuffer artifacts)
+            card_bg: rgb(0xf4, 0xf8, 0xfe),                 // crisp frosty white-blue for high contrast
+            card_hover_bg: rgb(0xe8, 0xf1, 0xfc),           // soft sky hover
+            card_pressed_bg: rgb(0xd4, 0xe4, 0xf7),         // @crust pressed
             surface_recessed: rgb(0xcf, 0xe0, 0xf5),        // @crust #cfe0f5
-            settings_card_bg: rgb(0xe6, 0xf0, 0xfb),        // @mantle #e6f0fb
-            text: rgb(0x1e, 0x2b, 0x54),                    // @text #1e2b54 (deep crisp navy)
+            settings_card_bg: rgb(0xf2, 0xf7, 0xfd),        // bright misty card
+            text: rgb(0x17, 0x22, 0x44),                    // ultra-crisp deep navy (>11:1 contrast)
             subtext: rgb(0x2e, 0x3d, 0x6b),                 // @subtext1 #2e3d6b
             muted: rgb(0x47, 0x56, 0x85),                   // @subtext0 #475685
             accent: rgb(0x4b, 0x83, 0xd1),                  // @blue #4b83d1 (primary Rem blue)
-            accent_deep: rgb(0x3b, 0x6c, 0xb8),             // @sapphire #3b6cb8
-            secondary_accent: rgb(0xd1, 0x4f, 0x82),        // @rose #d14f82 (ribbon-pink high contrast)
-            outer_border: rgba(0x4b, 0x83, 0xd1, 0.62),     // glacial Rem-blue border
-            inner_border: rgba(0x4b, 0x83, 0xd1, 0.28),
+            accent_deep: rgb(0x2f, 0x5d, 0xa8),             // deep sapphire for crisp badge text
+            secondary_accent: rgb(0xc4, 0x3b, 0x73),        // deep ribbon-rose for crisp badge text
+            outer_border: rgba(0x4b, 0x83, 0xd1, 0.55),     // glacial Rem-blue border
+            inner_border: rgb(0xb8, 0xcf, 0xec),            // crisp solid border
             selected_border: rgb(0x3b, 0x6c, 0xb8),         // @sapphire
-            badge_corrected_bg: rgba(0x4b, 0x83, 0xd1, 0.16),
-            badge_improved_bg: rgba(0xe8, 0x6a, 0x9a, 0.18), // @pink #e86a9a tint
-            shadow: rgba(0x1e, 0x2b, 0x54, 0.20),
+            badge_corrected_bg: rgb(0xda, 0xe8, 0xfa),      // solid soft Rem-blue pill
+            badge_improved_bg: rgb(0xfa, 0xdf, 0xea),       // solid soft ribbon-pink pill
+            shadow: rgba(0x1e, 0x2b, 0x54, 0.16),
             success: rgb(0x2b, 0x96, 0x88),                 // @mint #2b9688
-            danger: rgb(0xd6, 0x45, 0x6b),                  // @red #d6456b
+            danger: rgb(0xc9, 0x35, 0x5c),                  // @red
         }
     }
 
@@ -104,24 +104,24 @@ impl AppPalette {
         Self {
             name: "Glacial Sky Mist",
             is_light: true,
-            popup_bg: rgba(0xf0, 0xf6, 0xfb, 0.92),         // @base #f0f6fb @ 92%
-            card_bg: rgba(0xe4, 0xef, 0xf8, 0.96),          // @mantle #e4eff8 @ 96%
-            card_hover_bg: rgba(0xd5, 0xe5, 0xf2, 0.98),    // @crust #d5e5f2
-            card_pressed_bg: rgba(0xc7, 0xdb, 0xed, 1.0),   // @surface0 #c7dbed
+            popup_bg: rgb(0xe4, 0xef, 0xf8),                // @mantle #e4eff8 (100% opaque)
+            card_bg: rgb(0xf7, 0xfb, 0xff),                 // crisp ice-white card
+            card_hover_bg: rgb(0xeb, 0xf4, 0xfc),
+            card_pressed_bg: rgb(0xd5, 0xe5, 0xf2),
             surface_recessed: rgb(0xd5, 0xe5, 0xf2),        // @crust #d5e5f2
-            settings_card_bg: rgb(0xf0, 0xf6, 0xfb),        // @base #f0f6fb
-            text: rgb(0x1e, 0x29, 0x3b),                    // @text #1e293b
+            settings_card_bg: rgb(0xf5, 0xfa, 0xfe),
+            text: rgb(0x15, 0x20, 0x33),                    // crisp slate navy
             subtext: rgb(0x33, 0x41, 0x55),
             muted: rgb(0x47, 0x55, 0x69),                   // @subtext0 #475569
             accent: rgb(0x02, 0x84, 0xc7),                  // @sky #0284c7 (Ocean Blue)
             accent_deep: rgb(0x03, 0x69, 0xa1),             // @sapphire #0369a1
-            secondary_accent: rgb(0xe1, 0x1d, 0x48),        // @red #e11d48 (Crimson)
-            outer_border: rgba(0x02, 0x84, 0xc7, 0.58),
-            inner_border: rgba(0x02, 0x84, 0xc7, 0.26),
+            secondary_accent: rgb(0xbe, 0x12, 0x3c),        // crisp Crimson
+            outer_border: rgba(0x02, 0x84, 0xc7, 0.55),
+            inner_border: rgb(0xbd, 0xd6, 0xea),
             selected_border: rgb(0x03, 0x69, 0xa1),
-            badge_corrected_bg: rgba(0x02, 0x84, 0xc7, 0.15),
-            badge_improved_bg: rgba(0xe1, 0x1d, 0x48, 0.13),
-            shadow: rgba(0x1e, 0x29, 0x3b, 0.18),
+            badge_corrected_bg: rgb(0xd8, 0xee, 0xfa),
+            badge_improved_bg: rgb(0xfc, 0xe0, 0xe7),
+            shadow: rgba(0x1e, 0x29, 0x3b, 0.16),
             success: rgb(0x16, 0xa3, 0x4a),                 // @green #16a34a
             danger: rgb(0xe1, 0x1d, 0x48),                  // @red #e11d48
         }
@@ -132,23 +132,23 @@ impl AppPalette {
         Self {
             name: "Dark Slate",
             is_light: false,
-            popup_bg: rgba(0x11, 0x18, 0x27, 0.92),
-            card_bg: rgba(0x1f, 0x29, 0x37, 0.96),
-            card_hover_bg: rgba(0x28, 0x35, 0x48, 0.98),
-            card_pressed_bg: rgba(0x1e, 0x29, 0x3b, 1.0),
+            popup_bg: rgb(0x11, 0x18, 0x27),
+            card_bg: rgb(0x1e, 0x29, 0x3b),
+            card_hover_bg: rgb(0x27, 0x35, 0x49),
+            card_pressed_bg: rgb(0x17, 0x20, 0x33),
             surface_recessed: rgb(0x0b, 0x12, 0x20),
-            settings_card_bg: rgb(0x11, 0x18, 0x27),
-            text: rgb(0xf3, 0xf4, 0xf6),
+            settings_card_bg: rgb(0x16, 0x1f, 0x30),
+            text: rgb(0xf8, 0xfa, 0xfc),
             subtext: rgb(0xcb, 0xd5, 0xe1),
-            muted: rgb(0x9c, 0xa3, 0xaf),
+            muted: rgb(0x94, 0xa3, 0xb8),
             accent: rgb(0x60, 0xa5, 0xfa),
-            accent_deep: rgb(0x3b, 0x82, 0xf6),
+            accent_deep: rgb(0x93, 0xc5, 0xfd),
             secondary_accent: rgb(0xf4, 0x72, 0xb6),
             outer_border: rgba(0x60, 0xa5, 0xfa, 0.45),
-            inner_border: rgba(0x4b, 0x55, 0x63, 0.55),
+            inner_border: rgb(0x33, 0x41, 0x55),
             selected_border: rgb(0x60, 0xa5, 0xfa),
-            badge_corrected_bg: rgba(0x60, 0xa5, 0xfa, 0.18),
-            badge_improved_bg: rgba(0xf4, 0x72, 0xb6, 0.18),
+            badge_corrected_bg: rgb(0x1e, 0x3a, 0x5f),
+            badge_improved_bg: rgb(0x4a, 0x1d, 0x3a),
             shadow: rgba(0x00, 0x00, 0x00, 0.40),
             success: rgb(0x34, 0xd3, 0x99),
             danger: rgb(0xf8, 0x71, 0x71),

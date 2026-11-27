@@ -9,7 +9,7 @@ use crate::state::GrammarCoordinator;
 use crate::ui::theme::{resolve_palette, AppPalette};
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::container;
-use iced::{window, Color, Element, Point, Size, Subscription, Task, Theme};
+use iced::{window, Element, Point, Size, Subscription, Task, Theme};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -146,7 +146,7 @@ impl GrammarApp {
 
     pub fn style(&self, _theme: &Theme) -> iced::daemon::Appearance {
         iced::daemon::Appearance {
-            background_color: Color::TRANSPARENT,
+            background_color: self.palette.popup_bg,
             text_color: self.palette.text,
         }
     }
@@ -410,7 +410,7 @@ impl GrammarApp {
             position,
             resizable: false,
             decorations: false,
-            transparent: true,
+            transparent: false,
             level: window::Level::AlwaysOnTop,
             icon: load_window_icon(),
             exit_on_close_request: false,
