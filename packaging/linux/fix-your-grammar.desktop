@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Fix Your Grammar
+GenericName=Grammar Tool
+Comment=Lightweight native AI-powered grammar correction tool
+Icon=fix-your-grammar
+Exec=fix-your-grammar
+Terminal=false
+Categories=Utility;TextTools;
+StartupNotify=false
