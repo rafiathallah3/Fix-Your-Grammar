@@ -1,6 +1,9 @@
-use crate::config::{Provider, DEFAULT_GEMINI_MODEL, DEFAULT_OR_MODEL};
+use crate::config::{Provider, ThemePreference, DEFAULT_GEMINI_MODEL, DEFAULT_OR_MODEL};
+use crate::ui::theme::{AppPalette, FONT_UI, FONT_UI_BOLD, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD};
 use crate::ui::{GrammarApp, Message};
-use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text, text_input};
+use iced::widget::{
+    button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
+};
 use iced::{Alignment, Border, Color, Element, Length};
 
 pub const CUSTOM_MODEL_LABEL: &str = "Custom...";
@@ -26,16 +29,54 @@ fn selected_preset(provider: Provider, current_model: &str) -> String {
 
 pub fn view(app: &GrammarApp) -> Element<'_, Message> {
     let draft = &app.draft_settings;
+    let p = app.palette;
+
+    let title_row = row![
+        text("Settings")
+            .font(FONT_UI_BOLD)
+            .size(21)
+            .color(p.text),
+        container(
+            text(p.name)
+                .font(FONT_UI_SEMIBOLD)
+                .size(11.5)
+                .color(p.accent_deep),
+        )
+        .padding([3, 10])
+        .style(move |_theme| container::Style {
+            background: Some(p.badge_corrected_bg.into()),
+            border: Border {
+                color: p.inner_border,
+                width: 1.0,
+                radius: 999.0.into(),
+            },
+            ..Default::default()
+        }),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    let theme_section = column![
+        label("Appearance / Theme", p),
+        pick_list(
+            ThemePreference::ALL.as_slice(),
+            Some(draft.theme),
+            Message::ThemeChanged,
+        )
+        .width(Length::Fill)
+        .padding(9),
+    ]
+    .spacing(4);
 
     let provider_section = column![
-        label("Provider"),
+        label("AI Provider", p),
         pick_list(
             Provider::ALL.as_slice(),
             Some(draft.provider),
             Message::ProviderChanged,
         )
         .width(Length::Fill)
-        .padding(8),
+        .padding(9),
     ]
     .spacing(4);
 
@@ -44,21 +85,25 @@ pub fn view(app: &GrammarApp) -> Element<'_, Message> {
             let presets = preset_options(Provider::Gemini);
             let current_preset = selected_preset(Provider::Gemini, &draft.gemini_model);
             column![
-                label("Gemini API Key"),
+                label("Gemini API Key", p),
                 text_input("Enter your Gemini API key", &draft.gemini_api_key)
                     .secure(true)
-                    .padding(8)
+                    .padding(9)
                     .on_input(Message::GeminiKeyChanged),
-                label("Gemini Model Preset"),
-                pick_list(presets, Some(current_preset), Message::GeminiModelPresetSelected)
-                    .width(Length::Fill)
-                    .padding(8),
-                label("Gemini Model ID"),
+                label("Gemini Model Preset", p),
+                pick_list(
+                    presets,
+                    Some(current_preset),
+                    Message::GeminiModelPresetSelected
+                )
+                .width(Length::Fill)
+                .padding(9),
+                label("Gemini Model ID", p),
                 text_input(
                     &format!("e.g. {DEFAULT_GEMINI_MODEL}"),
                     &draft.gemini_model,
                 )
-                .padding(8)
+                .padding(9)
                 .on_input(Message::GeminiModelChanged),
             ]
             .spacing(6)
@@ -68,18 +113,18 @@ pub fn view(app: &GrammarApp) -> Element<'_, Message> {
             let presets = preset_options(Provider::OpenRouter);
             let current_preset = selected_preset(Provider::OpenRouter, &draft.or_model);
             column![
-                label("OpenRouter API Key"),
+                label("OpenRouter API Key", p),
                 text_input("Enter your OpenRouter API key", &draft.or_api_key)
                     .secure(true)
-                    .padding(8)
+                    .padding(9)
                     .on_input(Message::OrKeyChanged),
-                label("OpenRouter Model Preset"),
+                label("OpenRouter Model Preset", p),
                 pick_list(presets, Some(current_preset), Message::OrModelPresetSelected)
                     .width(Length::Fill)
-                    .padding(8),
-                label("OpenRouter Model ID"),
+                    .padding(9),
+                label("OpenRouter Model ID", p),
                 text_input(&format!("e.g. {DEFAULT_OR_MODEL}"), &draft.or_model)
-                    .padding(8)
+                    .padding(9)
                     .on_input(Message::OrModelChanged),
             ]
             .spacing(6)
@@ -94,39 +139,41 @@ pub fn view(app: &GrammarApp) -> Element<'_, Message> {
     };
 
     let keybind_section = column![
-        label("Global Keybind (Windows / Linux X11)"),
+        label("Global Keybind (Windows / Linux X11)", p),
         row![
             button(
                 text(keybind_display)
+                    .font(FONT_UI_MEDIUM)
                     .size(14)
-                    .color(Color::from_rgb8(0xe5, 0xe7, 0xeb)),
+                    .color(p.text),
             )
             .width(Length::Fill)
-            .padding(8)
+            .padding(9)
             .on_press(Message::StartRecordingKeybind)
             .style(move |_theme, _status| button::Style {
-                background: Some(Color::from_rgb8(0x0b, 0x12, 0x20).into()),
+                background: Some(p.surface_recessed.into()),
                 border: Border {
                     color: if app.recording_keybind {
-                        Color::from_rgb8(0x3b, 0x82, 0xf6)
+                        p.accent_deep
                     } else {
-                        Color::from_rgb8(0x37, 0x41, 0x51)
+                        p.inner_border
                     },
                     width: if app.recording_keybind { 1.5 } else { 1.0 },
                     radius: 8.0.into(),
                 },
                 ..Default::default()
             }),
-            button(text("✕").size(14))
-                .padding([8, 12])
+            button(text("✕").font(FONT_UI_BOLD).size(14))
+                .padding([9, 13])
                 .on_press(Message::ResetKeybind)
-                .style(secondary_button_style),
+                .style(move |t, s| secondary_button_style(t, s, p)),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
-        text("On Wayland, bind your compositor shortcut to `fix-your-grammar --toggle`")
-            .size(11)
-            .color(Color::from_rgb8(0x6b, 0x72, 0x80)),
+        text("On Hyprland/Wayland, bind your hotkey to `fix-your-grammar`")
+            .font(FONT_UI)
+            .size(11.5)
+            .color(p.muted),
     ]
     .spacing(4);
 
@@ -135,14 +182,22 @@ pub fn view(app: &GrammarApp) -> Element<'_, Message> {
         .text_size(14);
 
     let actions = row![
-        button(text(app.reset_feedback.unwrap_or("Reset Main Window")).size(14))
-            .padding([9, 14])
-            .on_press(Message::ResetMainWindow)
-            .style(secondary_button_style),
-        button(text(app.save_feedback.unwrap_or("Save")).size(14))
-            .padding([9, 18])
-            .on_press(Message::SaveSettings)
-            .style(primary_button_style),
+        button(
+            text(app.reset_feedback.unwrap_or("Reset Main Window"))
+                .font(FONT_UI_SEMIBOLD)
+                .size(13.5)
+        )
+        .padding([9, 14])
+        .on_press(Message::ResetMainWindow)
+        .style(move |t, s| secondary_button_style(t, s, p)),
+        button(
+            text(app.save_feedback.unwrap_or("Save"))
+                .font(FONT_UI_SEMIBOLD)
+                .size(13.5)
+        )
+        .padding([9, 20])
+        .on_press(Message::SaveSettings)
+        .style(move |t, s| primary_button_style(t, s, p)),
     ]
     .spacing(10)
     .align_y(Alignment::Center);
@@ -150,9 +205,8 @@ pub fn view(app: &GrammarApp) -> Element<'_, Message> {
     let card = container(
         scrollable(
             column![
-                text("Settings")
-                    .size(20)
-                    .color(Color::from_rgb8(0xf9, 0xfa, 0xfb)),
+                title_row,
+                theme_section,
                 provider_section,
                 provider_fields,
                 keybind_section,
@@ -166,12 +220,12 @@ pub fn view(app: &GrammarApp) -> Element<'_, Message> {
     .width(Length::Fill)
     .height(Length::Fill)
     .padding(18)
-    .style(|_theme| container::Style {
-        background: Some(Color::from_rgb8(0x11, 0x18, 0x27).into()),
+    .style(move |_theme| container::Style {
+        background: Some(p.settings_card_bg.into()),
         border: Border {
-            color: Color::from_rgb8(0x1f, 0x29, 0x37),
-            width: 1.0,
-            radius: 12.0.into(),
+            color: p.outer_border,
+            width: 1.5,
+            radius: 14.0.into(),
         },
         ..Default::default()
     });
@@ -180,40 +234,50 @@ pub fn view(app: &GrammarApp) -> Element<'_, Message> {
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(12)
-        .style(|_theme| container::Style {
-            background: Some(Color::from_rgb8(0x0f, 0x17, 0x2a).into()),
+        .style(move |_theme| container::Style {
+            background: Some(p.surface_recessed.into()),
             ..Default::default()
         })
         .into()
 }
 
-fn label(text_str: &str) -> Element<'_, Message> {
+fn label(text_str: &str, p: AppPalette) -> Element<'_, Message> {
     text(text_str)
+        .font(FONT_UI_SEMIBOLD)
         .size(13)
-        .color(Color::from_rgb8(0xcb, 0xd5, 0xe1))
+        .color(p.subtext)
         .into()
 }
 
-fn secondary_button_style(_theme: &iced::Theme, status: button::Status) -> button::Style {
+fn secondary_button_style(
+    _theme: &iced::Theme,
+    status: button::Status,
+    p: AppPalette,
+) -> button::Style {
     let bg = match status {
-        button::Status::Hovered => Color::from_rgb8(0x37, 0x41, 0x51),
-        _ => Color::from_rgb8(0x1f, 0x29, 0x37),
+        button::Status::Hovered => p.card_pressed_bg,
+        _ => p.surface_recessed,
     };
     button::Style {
         background: Some(bg.into()),
-        text_color: Color::from_rgb8(0xf9, 0xfa, 0xfb),
+        text_color: p.text,
         border: Border {
+            color: p.inner_border,
+            width: 1.0,
             radius: 8.0.into(),
-            ..Default::default()
         },
         ..Default::default()
     }
 }
 
-fn primary_button_style(_theme: &iced::Theme, status: button::Status) -> button::Style {
+fn primary_button_style(
+    _theme: &iced::Theme,
+    status: button::Status,
+    p: AppPalette,
+) -> button::Style {
     let bg = match status {
-        button::Status::Hovered => Color::from_rgb8(0x25, 0x63, 0xeb),
-        _ => Color::from_rgb8(0x3b, 0x82, 0xf6),
+        button::Status::Hovered => p.accent_deep,
+        _ => p.accent,
     };
     button::Style {
         background: Some(bg.into()),

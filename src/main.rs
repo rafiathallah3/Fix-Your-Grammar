@@ -118,6 +118,7 @@ fn main() -> iced::Result {
     let init_cell = std::cell::RefCell::new(Some(init));
 
     iced::daemon(GrammarApp::title, GrammarApp::update, GrammarApp::view)
+        .default_font(ui::theme::FONT_UI)
         .subscription(GrammarApp::subscription)
         .theme(GrammarApp::theme)
         .style(GrammarApp::style)

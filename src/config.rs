@@ -74,6 +74,36 @@ fn default_or_model() -> String {
     DEFAULT_OR_MODEL.to_string()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemePreference {
+    #[default]
+    Auto,
+    RemSky,
+    GlacialSky,
+    DarkSlate,
+}
+
+impl ThemePreference {
+    pub const ALL: [ThemePreference; 4] = [
+        ThemePreference::Auto,
+        ThemePreference::RemSky,
+        ThemePreference::GlacialSky,
+        ThemePreference::DarkSlate,
+    ];
+}
+
+impl fmt::Display for ThemePreference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ThemePreference::Auto => write!(f, "Auto (Hyprland)"),
+            ThemePreference::RemSky => write!(f, "Rem Sky 2.0 (Re:Zero)"),
+            ThemePreference::GlacialSky => write!(f, "Glacial Sky Mist"),
+            ThemePreference::DarkSlate => write!(f, "Dark Slate"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -91,6 +121,8 @@ pub struct Settings {
     pub or_api_key: String,
     #[serde(default = "default_or_model")]
     pub or_model: String,
+    #[serde(default)]
+    pub theme: ThemePreference,
 }
 
 impl Default for Settings {
@@ -103,6 +135,7 @@ impl Default for Settings {
             provider: Provider::Gemini,
             or_api_key: String::new(),
             or_model: default_or_model(),
+            theme: ThemePreference::Auto,
         }
     }
 }
@@ -263,6 +296,7 @@ mod tests {
             provider: Provider::OpenRouter,
             or_api_key: "  or-key  ".into(),
             or_model: "anthropic/claude-3.5-sonnet".into(),
+            theme: ThemePreference::RemSky,
         };
         settings.save_to(&path).unwrap();
 

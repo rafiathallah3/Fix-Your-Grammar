@@ -1,10 +1,12 @@
 pub mod popup;
 pub mod settings;
+pub mod theme;
 
-use crate::config::{Provider, Settings, DEFAULT_KEYBIND};
+use crate::config::{Provider, Settings, ThemePreference, DEFAULT_KEYBIND};
 use crate::llm::{GrammarResult, LlmClient};
 use crate::platform::{self, hotkey::HotkeyHandle, PasteOutcome, PlatformEvent, APP_ICON_PNG};
 use crate::state::GrammarCoordinator;
+use crate::ui::theme::{resolve_palette, AppPalette};
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::container;
 use iced::{window, Color, Element, Point, Size, Subscription, Task, Theme};
@@ -13,10 +15,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-pub const POPUP_WIDTH: f32 = 440.0;
-pub const POPUP_HEIGHT: f32 = 310.0;
-pub const SETTINGS_WIDTH: f32 = 420.0;
-pub const SETTINGS_HEIGHT: f32 = 520.0;
+pub const POPUP_WIDTH: f32 = 520.0;
+pub const POPUP_HEIGHT: f32 = 370.0;
+pub const SETTINGS_WIDTH: f32 = 440.0;
+pub const SETTINGS_HEIGHT: f32 = 590.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectedCard {
@@ -40,6 +42,7 @@ pub enum Message {
     PasteFinished(PasteOutcome),
     TickLoading,
     // Settings actions
+    ThemeChanged(ThemePreference),
     ProviderChanged(Provider),
     GeminiKeyChanged(String),
     GeminiModelPresetSelected(String),
@@ -69,6 +72,7 @@ pub struct GrammarApp {
     pub settings: Settings,
     pub settings_path: PathBuf,
     pub draft_settings: Settings,
+    pub palette: AppPalette,
     pub recording_keybind: bool,
     pub save_feedback: Option<&'static str>,
     pub reset_feedback: Option<&'static str>,
@@ -93,8 +97,10 @@ pub struct GrammarApp {
 
 impl GrammarApp {
     pub fn new(init: AppInit) -> (Self, Task<Message>) {
+        let palette = resolve_palette(init.settings.theme);
         let mut app = Self {
             draft_settings: init.settings.clone(),
+            palette,
             settings: init.settings,
             settings_path: init.settings_path,
             recording_keybind: false,
@@ -135,13 +141,13 @@ impl GrammarApp {
     }
 
     pub fn theme(&self, _id: window::Id) -> Theme {
-        Theme::Dark
+        self.palette.to_iced_theme()
     }
 
     pub fn style(&self, _theme: &Theme) -> iced::daemon::Appearance {
         iced::daemon::Appearance {
             background_color: Color::TRANSPARENT,
-            text_color: Color::from_rgb8(0xe5, 0xe7, 0xeb),
+            text_color: self.palette.text,
         }
     }
 
@@ -154,7 +160,7 @@ impl GrammarApp {
 
         if self.is_loading && self.popup_window.is_some() {
             subs.push(
-                iced::time::every(Duration::from_millis(280)).map(|_| Message::TickLoading),
+                iced::time::every(Duration::from_millis(120)).map(|_| Message::TickLoading),
             );
         }
 
@@ -240,11 +246,16 @@ impl GrammarApp {
             }
 
             Message::TickLoading => {
-                self.loading_tick = (self.loading_tick + 1) % 3;
+                self.loading_tick = self.loading_tick.wrapping_add(1);
                 Task::none()
             }
 
             // Settings messages
+            Message::ThemeChanged(pref) => {
+                self.draft_settings.theme = pref;
+                self.palette = resolve_palette(pref);
+                Task::none()
+            }
             Message::ProviderChanged(provider) => {
                 self.draft_settings.provider = provider;
                 Task::none()
@@ -303,6 +314,7 @@ impl GrammarApp {
                 } else {
                     self.settings = updated.clone();
                     self.draft_settings = updated;
+                    self.palette = resolve_palette(self.settings.theme);
                     if keybind_changed {
                         self.hotkey_handle.update(&self.settings.keybind);
                     }
@@ -383,6 +395,8 @@ impl GrammarApp {
     }
 
     fn open_popup(&mut self) -> Task<Message> {
+        // Re-sync with ~/.config/hypr/current_theme.txt whenever popup opens in Auto mode
+        self.palette = resolve_palette(self.settings.theme);
         let captured = platform::capture_selected_text();
         self.selected_card = SelectedCard::None;
         self.status_note = None;
@@ -463,6 +477,7 @@ impl GrammarApp {
     }
 
     fn open_settings(&mut self) -> Task<Message> {
+        self.palette = resolve_palette(self.settings.theme);
         if let Some(id) = self.settings_window {
             return window::gain_focus(id);
         }
