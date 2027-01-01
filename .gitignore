@@ -27,3 +27,6 @@ pkg/
 src-pkg/
 *.pkg.tar.zst
 *.pkg.tar.xz
+
+# Local promotional video project (excluded from repository)
+promo-video/
