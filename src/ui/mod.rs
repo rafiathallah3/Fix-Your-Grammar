@@ -27,6 +27,15 @@ pub enum SelectedCard {
     Improved,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OllamaDiscoveryState {
+    #[default]
+    Idle,
+    Loading,
+    Connected(usize),
+    Offline,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Platform(PlatformEvent),
@@ -50,6 +59,14 @@ pub enum Message {
     OrKeyChanged(String),
     OrModelPresetSelected(String),
     OrModelChanged(String),
+    OllamaUrlChanged(String),
+    OllamaModelPresetSelected(String),
+    OllamaModelChanged(String),
+    RefreshOllamaModels,
+    OllamaModelsLoaded {
+        seq: u64,
+        result: Result<Vec<String>, String>,
+    },
     StartRecordingKeybind,
     ResetKeybind,
     AutoLaunchToggled(bool),
@@ -76,6 +93,9 @@ pub struct GrammarApp {
     pub recording_keybind: bool,
     pub save_feedback: Option<&'static str>,
     pub reset_feedback: Option<&'static str>,
+    pub ollama_models: Vec<String>,
+    pub ollama_status: OllamaDiscoveryState,
+    ollama_fetch_seq: u64,
 
     pub popup_window: Option<window::Id>,
     pub settings_window: Option<window::Id>,
@@ -106,6 +126,9 @@ impl GrammarApp {
             recording_keybind: false,
             save_feedback: None,
             reset_feedback: None,
+            ollama_models: Vec::new(),
+            ollama_status: OllamaDiscoveryState::Idle,
+            ollama_fetch_seq: 0,
             popup_window: None,
             settings_window: None,
             coordinator: GrammarCoordinator::new(),
@@ -258,7 +281,11 @@ impl GrammarApp {
             }
             Message::ProviderChanged(provider) => {
                 self.draft_settings.provider = provider;
-                Task::none()
+                if provider == Provider::Ollama {
+                    self.fetch_ollama_models()
+                } else {
+                    Task::none()
+                }
             }
             Message::GeminiKeyChanged(v) => {
                 self.draft_settings.gemini_api_key = v;
@@ -286,6 +313,39 @@ impl GrammarApp {
             }
             Message::OrModelChanged(v) => {
                 self.draft_settings.or_model = v;
+                Task::none()
+            }
+            Message::OllamaUrlChanged(v) => {
+                self.draft_settings.ollama_base_url = v;
+                Task::none()
+            }
+            Message::OllamaModelPresetSelected(preset) => {
+                if preset != settings::CUSTOM_MODEL_LABEL {
+                    self.draft_settings.ollama_model = preset;
+                }
+                Task::none()
+            }
+            Message::OllamaModelChanged(v) => {
+                self.draft_settings.ollama_model = v;
+                Task::none()
+            }
+            Message::RefreshOllamaModels => self.fetch_ollama_models(),
+            Message::OllamaModelsLoaded { seq, result } => {
+                if seq != self.ollama_fetch_seq {
+                    return Task::none();
+                }
+                match result {
+                    Ok(models) => {
+                        let count = models.len();
+                        self.ollama_models = models;
+                        self.ollama_status = OllamaDiscoveryState::Connected(count);
+                    }
+                    Err(err) => {
+                        tracing::debug!(error = %err, "Failed to discover local Ollama models");
+                        self.ollama_models.clear();
+                        self.ollama_status = OllamaDiscoveryState::Offline;
+                    }
+                }
                 Task::none()
             }
             Message::StartRecordingKeybind => {
@@ -504,7 +564,30 @@ impl GrammarApp {
             ..Default::default()
         });
         self.settings_window = Some(id);
-        open_task.discard()
+        let mut tasks = vec![open_task.discard()];
+        if self.draft_settings.provider == Provider::Ollama {
+            tasks.push(self.fetch_ollama_models());
+        }
+        Task::batch(tasks)
+    }
+
+    fn fetch_ollama_models(&mut self) -> Task<Message> {
+        self.ollama_fetch_seq = self.ollama_fetch_seq.wrapping_add(1);
+        let seq = self.ollama_fetch_seq;
+        self.ollama_status = OllamaDiscoveryState::Loading;
+
+        let client = self.llm_client.clone();
+        let base_url = self.draft_settings.effective_ollama_base_url();
+
+        Task::perform(
+            async move {
+                client
+                    .list_ollama_models(&base_url)
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            move |result| Message::OllamaModelsLoaded { seq, result },
+        )
     }
 }
 
@@ -694,5 +777,47 @@ mod tests {
         let _ = app.update(Message::ClickImproved);
         assert_eq!(app.selected_card, SelectedCard::Improved);
         assert_eq!(app.display_text, "He is heading to school.");
+    }
+
+    #[test]
+    fn switching_to_ollama_persists_settings_and_handles_model_discovery() {
+        let (mut app, _dir) = test_app();
+
+        let _ = app.update(Message::ProviderChanged(Provider::Ollama));
+        assert_eq!(app.ollama_status, OllamaDiscoveryState::Loading);
+        let first_seq = app.ollama_fetch_seq;
+
+        // Trigger a refresh so the previous seq becomes stale
+        let _ = app.update(Message::RefreshOllamaModels);
+        let latest_seq = app.ollama_fetch_seq;
+        assert_ne!(first_seq, latest_seq);
+
+        // Stale response must be ignored
+        let _ = app.update(Message::OllamaModelsLoaded {
+            seq: first_seq,
+            result: Ok(vec!["stale-model".into()]),
+        });
+        assert!(app.ollama_models.is_empty());
+
+        // Latest response populates installed models
+        let _ = app.update(Message::OllamaModelsLoaded {
+            seq: latest_seq,
+            result: Ok(vec!["qwen3-vl:4b".into(), "qwen2.5-coder:7b".into()]),
+        });
+        assert_eq!(app.ollama_status, OllamaDiscoveryState::Connected(2));
+        assert_eq!(
+            app.ollama_models,
+            vec!["qwen3-vl:4b".to_string(), "qwen2.5-coder:7b".to_string()]
+        );
+
+        let _ = app.update(Message::OllamaUrlChanged("127.0.0.1:11434/".into()));
+        let _ = app.update(Message::OllamaModelPresetSelected("qwen2.5-coder:7b".into()));
+        let _ = app.update(Message::SaveSettings);
+
+        assert_eq!(app.save_feedback, Some("Saved!"));
+        let reloaded = Settings::load_from(&app.settings_path);
+        assert_eq!(reloaded.provider, Provider::Ollama);
+        assert_eq!(reloaded.ollama_base_url, "http://127.0.0.1:11434");
+        assert_eq!(reloaded.ollama_model, "qwen2.5-coder:7b");
     }
 }

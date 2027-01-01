@@ -1,6 +1,9 @@
-use crate::config::{Provider, ThemePreference, DEFAULT_GEMINI_MODEL, DEFAULT_OR_MODEL};
+use crate::config::{
+    Provider, ThemePreference, DEFAULT_GEMINI_MODEL, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL,
+    DEFAULT_OR_MODEL, OLLAMA_MODEL_PRESETS,
+};
 use crate::ui::theme::{AppPalette, FONT_UI, FONT_UI_BOLD, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD};
-use crate::ui::{GrammarApp, Message};
+use crate::ui::{GrammarApp, Message, OllamaDiscoveryState};
 use iced::widget::{
     button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
 };
@@ -18,9 +21,34 @@ fn preset_options(provider: Provider) -> Vec<String> {
     list
 }
 
+fn ollama_preset_options(discovered: &[String]) -> Vec<String> {
+    let mut list: Vec<String> = if !discovered.is_empty() {
+        discovered.to_vec()
+    } else {
+        OLLAMA_MODEL_PRESETS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
+    };
+    list.push(CUSTOM_MODEL_LABEL.to_string());
+    list
+}
+
 fn selected_preset(provider: Provider, current_model: &str) -> String {
     let trimmed = current_model.trim();
     if provider.preset_models().contains(&trimmed) {
+        trimmed.to_string()
+    } else {
+        CUSTOM_MODEL_LABEL.to_string()
+    }
+}
+
+fn selected_from_options(options: &[String], current_model: &str) -> String {
+    let trimmed = current_model.trim();
+    if !trimmed.is_empty()
+        && trimmed != CUSTOM_MODEL_LABEL
+        && options.iter().any(|opt| opt == trimmed)
+    {
         trimmed.to_string()
     } else {
         CUSTOM_MODEL_LABEL.to_string()
@@ -126,6 +154,71 @@ pub fn view(app: &GrammarApp) -> Element<'_, Message> {
                 text_input(&format!("e.g. {DEFAULT_OR_MODEL}"), &draft.or_model)
                     .padding(9)
                     .on_input(Message::OrModelChanged),
+            ]
+            .spacing(6)
+            .into()
+        }
+        Provider::Ollama => {
+            let presets = ollama_preset_options(&app.ollama_models);
+            let current_preset = selected_from_options(&presets, &draft.ollama_model);
+            let (status_text, status_color) = match app.ollama_status {
+                OllamaDiscoveryState::Idle => (
+                    format!("Default: {DEFAULT_OLLAMA_BASE_URL} (or OLLAMA_HOST)"),
+                    p.muted,
+                ),
+                OllamaDiscoveryState::Loading => {
+                    ("Checking local Ollama...".to_string(), p.muted)
+                }
+                OllamaDiscoveryState::Connected(0) => (
+                    "Connected · no models pulled yet (showing fallback presets)".to_string(),
+                    p.muted,
+                ),
+                OllamaDiscoveryState::Connected(1) => (
+                    "Connected · 1 installed model found".to_string(),
+                    p.success,
+                ),
+                OllamaDiscoveryState::Connected(n) => (
+                    format!("Connected · {n} installed models found"),
+                    p.success,
+                ),
+                OllamaDiscoveryState::Offline => (
+                    "Ollama not reachable — showing fallback presets".to_string(),
+                    p.danger,
+                ),
+            };
+
+            column![
+                label("Ollama Base URL", p),
+                row![
+                    text_input(
+                        &format!("{DEFAULT_OLLAMA_BASE_URL} (or OLLAMA_HOST)"),
+                        &draft.ollama_base_url,
+                    )
+                    .padding(9)
+                    .on_input(Message::OllamaUrlChanged),
+                    button(text("Refresh").font(FONT_UI_SEMIBOLD).size(13))
+                        .padding([9, 12])
+                        .on_press(Message::RefreshOllamaModels)
+                        .style(move |t, s| secondary_button_style(t, s, p)),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                text(status_text)
+                    .font(FONT_UI)
+                    .size(11.5)
+                    .color(status_color),
+                label("Ollama Model", p),
+                pick_list(
+                    presets,
+                    Some(current_preset),
+                    Message::OllamaModelPresetSelected,
+                )
+                .width(Length::Fill)
+                .padding(9),
+                label("Ollama Model ID", p),
+                text_input(&format!("e.g. {DEFAULT_OLLAMA_MODEL}"), &draft.ollama_model)
+                    .padding(9)
+                    .on_input(Message::OllamaModelChanged),
             ]
             .spacing(6)
             .into()

@@ -24,6 +24,10 @@ pub struct GrammarResult {
 pub enum LlmError {
     #[error("Missing API key for {0}. Open Settings from the system tray to configure it.")]
     MissingApiKey(Provider),
+    #[error("Cannot connect to Ollama at {url}. Make sure Ollama is running (`ollama serve`).")]
+    OllamaUnreachable { url: String },
+    #[error("Ollama model '{model}' was not found. Pull it with `ollama pull {model}` or choose an installed model in Settings.")]
+    OllamaModelNotFound { model: String },
     #[error("HTTP request failed: {0}")]
     Http(#[from] reqwest::Error),
     #[error("API returned HTTP {status}: {body}")]
@@ -34,11 +38,24 @@ pub enum LlmError {
     InvalidJson(String),
 }
 
+impl LlmError {
+    fn is_retryable(&self) -> bool {
+        !matches!(
+            self,
+            LlmError::MissingApiKey(_)
+                | LlmError::OllamaUnreachable { .. }
+                | LlmError::OllamaModelNotFound { .. }
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LlmClient {
     http: reqwest::Client,
     gemini_base_url: String,
     openrouter_base_url: String,
+    ollama_timeout: Duration,
+    ollama_discovery_timeout: Duration,
     max_retries: u32,
     retry_base_delay: Duration,
 }
@@ -59,6 +76,8 @@ impl LlmClient {
             http,
             gemini_base_url: "https://generativelanguage.googleapis.com".to_string(),
             openrouter_base_url: "https://openrouter.ai".to_string(),
+            ollama_timeout: Duration::from_secs(90),
+            ollama_discovery_timeout: Duration::from_secs(3),
             max_retries: 3,
             retry_base_delay: Duration::from_secs(1),
         }
@@ -78,6 +97,8 @@ impl LlmClient {
                 .unwrap(),
             gemini_base_url: gemini_base_url.into(),
             openrouter_base_url: openrouter_base_url.into(),
+            ollama_timeout: Duration::from_secs(10),
+            ollama_discovery_timeout: Duration::from_secs(3),
             max_retries,
             retry_base_delay,
         }
@@ -89,10 +110,11 @@ impl LlmClient {
         settings: &Settings,
     ) -> Result<GrammarResult, LlmError> {
         let api_key = settings.active_api_key();
-        if api_key.is_empty() {
+        if settings.provider.requires_api_key() && api_key.is_empty() {
             return Err(LlmError::MissingApiKey(settings.provider));
         }
         let model = settings.active_model().to_string();
+        let ollama_base_url = settings.effective_ollama_base_url();
 
         let mut last_error: Option<LlmError> = None;
 
@@ -100,6 +122,7 @@ impl LlmClient {
             let outcome = match settings.provider {
                 Provider::Gemini => self.call_gemini(text, &api_key, &model).await,
                 Provider::OpenRouter => self.call_openrouter(text, &api_key, &model).await,
+                Provider::Ollama => self.call_ollama(text, &ollama_base_url, &model).await,
             };
 
             match outcome {
@@ -113,6 +136,9 @@ impl LlmClient {
                         error = %err,
                         "Grammar API attempt failed"
                     );
+                    if !err.is_retryable() {
+                        return Err(err);
+                    }
                     last_error = Some(err);
                     if attempt < self.max_retries {
                         tokio::time::sleep(self.retry_base_delay * attempt).await;
@@ -122,6 +148,47 @@ impl LlmClient {
         }
 
         Err(last_error.unwrap_or(LlmError::EmptyResponse))
+    }
+
+    /// Queries a local/remote Ollama instance's `GET /api/tags` endpoint to list installed models.
+    pub async fn list_ollama_models(&self, base_url: &str) -> Result<Vec<String>, LlmError> {
+        let base = base_url.trim_end_matches('/');
+        let url = format!("{base}/api/tags");
+
+        let response = self
+            .http
+            .get(&url)
+            .timeout(self.ollama_discovery_timeout)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_connect() {
+                    LlmError::OllamaUnreachable {
+                        url: base.to_string(),
+                    }
+                } else {
+                    LlmError::Http(e)
+                }
+            })?;
+
+        let status = response.status();
+        if !status.is_success() {
+            let err_body = response.text().await.unwrap_or_default();
+            return Err(LlmError::ApiStatus {
+                status: status.as_u16(),
+                body: truncate_error(&err_body),
+            });
+        }
+
+        let payload: OllamaTagsResponse = response.json().await?;
+        let mut names = Vec::new();
+        for model in payload.models {
+            let name = model.name.trim();
+            if !name.is_empty() && !names.iter().any(|existing| existing == name) {
+                names.push(name.to_string());
+            }
+        }
+        Ok(names)
     }
 
     async fn call_gemini(
@@ -227,6 +294,100 @@ impl LlmClient {
 
         parse_grammar_json(&raw_text)
     }
+
+    async fn call_ollama(
+        &self,
+        text: &str,
+        base_url: &str,
+        model: &str,
+    ) -> Result<GrammarResult, LlmError> {
+        let base = base_url.trim_end_matches('/');
+        let url = format!("{base}/api/chat");
+
+        // Try with `think: false` first so reasoning models (e.g. qwen3-vl:4b) respond fast.
+        // If a non-thinking model (e.g. qwen2.5-coder:7b) rejects `think` with HTTP 400, retry once without it.
+        for include_think in [true, false] {
+            let body = ollama_chat_body(text, model, include_think);
+            let response = self
+                .http
+                .post(&url)
+                .timeout(self.ollama_timeout)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| {
+                    if e.is_connect() {
+                        LlmError::OllamaUnreachable {
+                            url: base.to_string(),
+                        }
+                    } else {
+                        LlmError::Http(e)
+                    }
+                })?;
+
+            let status = response.status();
+            if status.as_u16() == 404 {
+                return Err(LlmError::OllamaModelNotFound {
+                    model: model.to_string(),
+                });
+            }
+
+            if !status.is_success() {
+                let err_body = response.text().await.unwrap_or_default();
+                if include_think
+                    && status.as_u16() == 400
+                    && err_body.to_ascii_lowercase().contains("think")
+                {
+                    tracing::debug!(
+                        model,
+                        "Ollama model does not support `think` parameter; retrying without it"
+                    );
+                    continue;
+                }
+                return Err(LlmError::ApiStatus {
+                    status: status.as_u16(),
+                    body: truncate_error(&err_body),
+                });
+            }
+
+            let payload: OllamaChatResponse = response.json().await?;
+            return parse_grammar_json(&payload.message.content);
+        }
+
+        Err(LlmError::EmptyResponse)
+    }
+}
+
+fn ollama_chat_body(text: &str, model: &str, include_think: bool) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "model": model,
+        "stream": false,
+        "format": {
+            "type": "object",
+            "properties": {
+                "corrected": { "type": "string" },
+                "improved": { "type": "string" }
+            },
+            "required": ["corrected", "improved"]
+        },
+        "options": {
+            "temperature": 0.2
+        },
+        "messages": [
+            {
+                "role": "system",
+                "content": SYSTEM_INSTRUCTION
+            },
+            {
+                "role": "user",
+                "content": format!("Text to correct: \"\"\"{text}\"\"\"")
+            }
+        ]
+    });
+    if include_think {
+        body["think"] = serde_json::Value::Bool(false);
+    }
+    body
 }
 
 fn parse_grammar_json(raw: &str) -> Result<GrammarResult, LlmError> {
@@ -235,10 +396,21 @@ fn parse_grammar_json(raw: &str) -> Result<GrammarResult, LlmError> {
         return Err(LlmError::EmptyResponse);
     }
 
-    // Some OpenRouter models wrap JSON in ```json ... ``` fences even with response_format.
-    let cleaned = strip_code_fences(trimmed);
+    // Some local/reasoning models emit `<think>...</think>` blocks or ```json ... ``` fences.
+    let without_think = strip_think_tags(trimmed);
+    let cleaned = strip_code_fences(without_think);
     serde_json::from_str::<GrammarResult>(cleaned)
         .map_err(|e| LlmError::InvalidJson(format!("{e}: {cleaned}")))
+}
+
+fn strip_think_tags(input: &str) -> &str {
+    let trimmed = input.trim();
+    if let Some(after_open) = trimmed.strip_prefix("<think>") {
+        if let Some(end_idx) = after_open.find("</think>") {
+            return after_open[end_idx + "</think>".len()..].trim();
+        }
+    }
+    trimmed
 }
 
 fn strip_code_fences(input: &str) -> &str {
@@ -303,6 +475,29 @@ struct OpenRouterMessage {
     content: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct OllamaChatResponse {
+    message: OllamaChatMessage,
+}
+
+#[derive(Deserialize)]
+struct OllamaChatMessage {
+    #[serde(default)]
+    content: String,
+}
+
+#[derive(Deserialize)]
+struct OllamaTagsResponse {
+    #[serde(default)]
+    models: Vec<OllamaTagModel>,
+}
+
+#[derive(Deserialize)]
+struct OllamaTagModel {
+    #[serde(default)]
+    name: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,7 +541,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_plain_and_fenced_json() {
+    fn parses_plain_fenced_and_think_tagged_json() {
         let plain = r#"{"corrected": "He goes.", "improved": "He is going."}"#;
         let res = parse_grammar_json(plain).unwrap();
         assert_eq!(res.corrected, "He goes.");
@@ -356,6 +551,12 @@ mod tests {
         let res2 = parse_grammar_json(fenced).unwrap();
         assert_eq!(res2.corrected, "A");
         assert_eq!(res2.improved, "B");
+
+        let with_think =
+            "<think>\nchecking grammar...\n</think>\n```json\n{\"corrected\": \"C\", \"improved\": \"D\"}\n```";
+        let res3 = parse_grammar_json(with_think).unwrap();
+        assert_eq!(res3.corrected, "C");
+        assert_eq!(res3.improved, "D");
     }
 
     #[tokio::test]
@@ -481,5 +682,158 @@ mod tests {
         };
         let err = client.correct_grammar("hello", &settings).await.unwrap_err();
         assert!(matches!(err, LlmError::MissingApiKey(Provider::OpenRouter)));
+    }
+
+    #[tokio::test]
+    async fn ollama_uses_native_chat_with_schema_and_think_false() {
+        let base_url = spawn_mock_server(|req| {
+            assert!(
+                req.starts_with("POST /api/chat HTTP/1.1"),
+                "Unexpected request line: {req}"
+            );
+            assert!(req.contains("\"model\":\"qwen3-vl:4b\""));
+            assert!(req.contains("\"stream\":false"));
+            assert!(req.contains("\"think\":false"));
+            assert!(req.contains("\"required\":[\"corrected\",\"improved\"]"));
+            assert!(!req.to_lowercase().contains("authorization:"));
+            (
+                200,
+                serde_json::json!({
+                    "message": {
+                        "role": "assistant",
+                        "content": r#"{"corrected":"She goes home.","improved":"She is heading home."}"#
+                    }
+                })
+                .to_string(),
+            )
+        })
+        .await;
+
+        let client = LlmClient::with_endpoints(&base_url, &base_url, 3, Duration::from_millis(5));
+        let settings = Settings {
+            provider: Provider::Ollama,
+            ollama_base_url: base_url,
+            ollama_model: "qwen3-vl:4b".into(),
+            ..Default::default()
+        };
+
+        let result = client
+            .correct_grammar("she go home", &settings)
+            .await
+            .unwrap();
+        assert_eq!(result.corrected, "She goes home.");
+        assert_eq!(result.improved, "She is heading home.");
+    }
+
+    #[tokio::test]
+    async fn ollama_retries_without_think_when_model_rejects_think_param() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_clone = Arc::clone(&calls);
+
+        let base_url = spawn_mock_server(move |req| {
+            let n = calls_clone.fetch_add(1, Ordering::SeqCst) + 1;
+            if n == 1 {
+                assert!(req.contains("\"think\":false"));
+                (
+                    400,
+                    r#"{"error":"\"qwen2.5-coder:7b\" does not support thinking"}"#.to_string(),
+                )
+            } else {
+                assert!(!req.contains("\"think\""));
+                (
+                    200,
+                    serde_json::json!({
+                        "message": {
+                            "role": "assistant",
+                            "content": r#"{"corrected":"Fixed.","improved":"Polished."}"#
+                        }
+                    })
+                    .to_string(),
+                )
+            }
+        })
+        .await;
+
+        let client = LlmClient::with_endpoints(&base_url, &base_url, 3, Duration::from_millis(5));
+        let settings = Settings {
+            provider: Provider::Ollama,
+            ollama_base_url: base_url,
+            ollama_model: "qwen2.5-coder:7b".into(),
+            ..Default::default()
+        };
+
+        let result = client.correct_grammar("fix me", &settings).await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(result.corrected, "Fixed.");
+        assert_eq!(result.improved, "Polished.");
+    }
+
+    #[tokio::test]
+    async fn ollama_fails_fast_on_404_model_not_found() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_clone = Arc::clone(&calls);
+
+        let base_url = spawn_mock_server(move |_req| {
+            calls_clone.fetch_add(1, Ordering::SeqCst);
+            (404, r#"{"error":"model 'missing:latest' not found"}"#.to_string())
+        })
+        .await;
+
+        let client = LlmClient::with_endpoints(&base_url, &base_url, 3, Duration::from_millis(5));
+        let settings = Settings {
+            provider: Provider::Ollama,
+            ollama_base_url: base_url,
+            ollama_model: "missing:latest".into(),
+            ..Default::default()
+        };
+
+        let err = client.correct_grammar("hello", &settings).await.unwrap_err();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            err,
+            LlmError::OllamaModelNotFound { ref model } if model == "missing:latest"
+        ));
+    }
+
+    #[tokio::test]
+    async fn ollama_fails_fast_when_unreachable() {
+        // Bind and immediately drop a listener to obtain a guaranteed closed local port.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+
+        let client = LlmClient::with_endpoints("http://127.0.0.1:1", "http://127.0.0.1:1", 3, Duration::from_millis(5));
+        let settings = Settings {
+            provider: Provider::Ollama,
+            ollama_base_url: format!("http://{addr}"),
+            ollama_model: "qwen3-vl:4b".into(),
+            ..Default::default()
+        };
+
+        let err = client.correct_grammar("hello", &settings).await.unwrap_err();
+        assert!(matches!(err, LlmError::OllamaUnreachable { .. }));
+    }
+
+    #[tokio::test]
+    async fn list_ollama_models_parses_api_tags() {
+        let base_url = spawn_mock_server(|req| {
+            assert!(req.starts_with("GET /api/tags HTTP/1.1"));
+            (
+                200,
+                serde_json::json!({
+                    "models": [
+                        { "name": "qwen3-vl:4b" },
+                        { "name": "qwen2.5-coder:7b" },
+                        { "name": "qwen3-vl:4b" }
+                    ]
+                })
+                .to_string(),
+            )
+        })
+        .await;
+
+        let client = LlmClient::with_endpoints(&base_url, &base_url, 1, Duration::from_millis(5));
+        let models = client.list_ollama_models(&base_url).await.unwrap();
+        assert_eq!(models, vec!["qwen3-vl:4b", "qwen2.5-coder:7b"]);
     }
 }
